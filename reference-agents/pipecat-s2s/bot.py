@@ -1333,6 +1333,42 @@ AGENT_TEXT_CHARS = 1000
 # sped up or slowed down, transcribes it badly, and the run looks like a model
 # failure. The telephony serializer resamples the 8 kHz phone leg to whatever the
 # pipeline declares, so this is the only place the rate needs to be correct.
+#: uRun's public Realtime endpoint. Same OpenAI Realtime wire as the vendor's
+#: own row, so the provider below is that builder with ``base_url`` set — a row
+#: of its own because the row is what the record, the report and the price table
+#: are keyed by, and because an override on ``openai-realtime`` would be
+#: reported, and priced, as the vendor's endpoint.
+URUN_REALTIME_BASE_URL = os.environ.get("URUN_REALTIME_BASE_URL", "wss://inference.urun.sh/v1/realtime")
+
+
+def _urun(api_key: str, model: str, voice: str, instructions: str, settings: Settings) -> LLMService:
+    from pipecat.services.openai.realtime.events import (
+        AudioConfiguration,
+        AudioInput,
+        AudioOutput,
+        InputAudioTranscription,
+        Reasoning,
+        SessionProperties,
+    )
+    from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService, OpenAIRealtimeLLMSettings
+
+    return OpenAIRealtimeLLMService(
+        api_key=api_key,
+        base_url=URUN_REALTIME_BASE_URL,
+        settings=OpenAIRealtimeLLMSettings(
+            model=model,
+            system_instruction=instructions,
+            session_properties=SessionProperties(
+                reasoning=Reasoning(effort=OPENAI_REASONING),
+                audio=AudioConfiguration(
+                    input=AudioInput(transcription=InputAudioTranscription()),
+                    output=AudioOutput(voice=voice),
+                ),
+            ),
+        ),
+    )
+
+
 PROVIDERS: dict[str, Provider] = {
     "openai-realtime": Provider(
         _openai, 24000, "gpt-realtime-2.1", "marin", ("OPENAI_API_KEY",),
@@ -1530,6 +1566,17 @@ PROVIDERS: dict[str, Provider] = {
         "zoom_voice_agent",
         discloses=zoom_disclosures,
         caller_transcription="automatic",
+    ),
+    # uRun's own Realtime endpoint, on the OpenAI Realtime wire: the same service
+    # and session properties as ``openai-realtime``, with ``base_url`` pointing at
+    # inference.urun.sh and the org key in ``URUN_API_KEY``. 24000 Hz because that
+    # is the rate the vendor's Realtime row asks for and the endpoint speaks, and
+    # the pipeline must be opened at the rate the model hears or the caller is
+    # sped up (see the rate note above the table).
+    "urun-realtime": Provider(
+        _urun, 24000, "s2s", "marin", ("URUN_API_KEY",),
+        "pipecat.services.openai.realtime.llm",
+        discloses=lambda settings: {"openai_reasoning": OPENAI_REASONING},
     ),
 }
 

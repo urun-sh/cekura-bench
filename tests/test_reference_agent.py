@@ -181,6 +181,22 @@ class TestProviderTable:
         """
         assert bot.PROVIDERS["openai-realtime"].input_rate == 24000
 
+    def test_urun_realtime_is_the_vendor_wire_on_uruns_own_base_url(self):
+        """uRun's row is the OpenAI Realtime wire, not a fourth dialect.
+
+        The endpoint speaks the vendor's protocol and takes the org key, so the
+        row reuses the same service module and the same 24 kHz rate; the only
+        difference is the base URL. If this row ever grows its own protocol or
+        resamples to another rate, that is a new adapter and a new row, not a
+        drift in this one.
+        """
+        provider = bot.PROVIDERS["urun-realtime"]
+        assert provider.module == "pipecat.services.openai.realtime.llm"
+        assert provider.input_rate == 24000
+        assert provider.default_model == "s2s"
+        assert provider.credential_env == ("URUN_API_KEY",)
+        assert bot.URUN_REALTIME_BASE_URL == "wss://inference.urun.sh/v1/realtime"
+
     def test_a_service_that_only_speaks_marks_its_agent_text_a_transcription(self):
         """Scoring reads the agent's own words as what the model captured.
 
