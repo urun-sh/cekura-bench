@@ -73,6 +73,22 @@ Every run writes the caller audio, the agent audio, the normalized event log and
 every raw provider frame, so a published number can be recomputed from the
 artifacts by someone who does not trust the people who published it.
 
+**The Speko-shaped realtime bench** (`service/speko.py`, `bin/run-speko-bench.py`) replays
+the client one customer described: an OpenAI Realtime GA client with their
+`session.update` (instructions with a date sentence, six tools, `server_vad`, PCM 24 kHz),
+25-line calls paced in real time with mid-sentence pauses, and tool results sent as
+`function_call_output` plus `response.create`. It reports premature starts, tool success,
+config applied on queued and unqueued sockets, dropped audio, closes, idle keepalives and
+time to first audio. Caller lines come from local Piper TTS (`pip install piper-tts` and a
+voice such as `en_US-amy-medium.onnx`), so no TTS key is needed:
+
+```bash
+.venv/bin/python bin/run-speko-bench.py --target prod --key-file ~/.key \
+  --piper-model ~/piper/en_US-amy-medium.onnx --calls 10 --config-repros 4 --idle 2 \
+  --out out/speko --end-utc 2026-12-08T00:00:00Z
+.venv/bin/python bin/run-speko-bench.py --summarize out/speko
+```
+
 **The agent bench** (`reference-agents/pipecat-s2s`, `agent/report.py`) measures
 the other half: the same realtime models wired as a working agent — prompt, tools,
 a task to finish — on live calls scored by the Cekura platform, answering from the
