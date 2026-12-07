@@ -65,6 +65,21 @@ def test_composed_line_keeps_the_pause_and_ends_on_speech():
     assert len(pcm) / 2 / speko.RATE < 1.3  # padding trimmed: 0.5 + 0.4 + 0.3 s, plus frame rounding
 
 
+def test_the_pause_is_the_authored_pause_when_the_renders_pad_with_low_noise():
+    """Piper pads each render with near-silent noise, not digital zero. That
+    padding is silence to any VAD, so it must not lengthen the pause: the
+    caller's quiet stretch is PAUSE_MS, not PAUSE_MS plus two pads."""
+    rng = np.random.default_rng(0)
+    pad = (rng.normal(0, 40, speko.RATE // 4)).astype(np.int16).tobytes()  # 250 ms at about -58 dBFS
+    pcm = speko.compose_line([pad + _tone(500) + pad, pad + _tone(300) + pad])
+    rms = np.sqrt((np.frombuffer(pcm, dtype=np.int16).astype(np.float64).reshape(-1, speko.RATE // 50) ** 2).mean(1))
+    quiet_runs, run = [], 0
+    for r in rms:
+        run = run + 1 if r < 0.0045 * 32768 else 0  # the engine's quiet floor
+        quiet_runs.append(run)
+    assert abs(max(quiet_runs) * 20 - speko.PAUSE_MS) <= 20
+
+
 def test_session_update_is_speko_shape():
     msg = speko.session_update()["session"]
     assert msg["audio"]["input"]["turn_detection"] == {"type": "server_vad"}

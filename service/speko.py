@@ -37,13 +37,13 @@ import numpy as np
 import websockets
 
 from service.audio import iter_chunks, silence
-from service.detector import speech_bounds
 
 RATE = 24000
 FRAME_MS = 20
 FRAME_BYTES = RATE * 2 * FRAME_MS // 1000
 PAUSE_MARK = "…"
 PAUSE_MS = 400
+TRIM_BELOW_PEAK_DB = 40.0  # a render's frames this far under its loudest are its silent padding
 GAP_MS = 800             # caller silence after the agent's audio stopped, before the next line
 QUIET_S = 1.0            # agent counts as done once nothing has played or arrived for this long
 TURN_TIMEOUT_S = 25.0
@@ -181,13 +181,22 @@ def tool_result(name: str, args: dict[str, Any]) -> dict[str, Any]:
 # ── caller audio ─────────────────────────────────────────────────────────────
 
 def trim(pcm: bytes) -> bytes:
-    """Cut a rendered clip to its speech extent, so the last frame sent is the line's end."""
-    bounds = speech_bounds(pcm, RATE)
-    if not bounds.found:
+    """Cut a rendered clip to its speech extent, so the last frame sent is the line's end.
+
+    Piper pads a render with near-silent noise. The noise-floor detector counted that
+    padding as speech, so each 400 ms pause reached the agent as 540-880 ms of silence
+    (measured at the engine's 0.0045 RMS quiet floor), longer than a 500 ms end-of-turn
+    wait. A frame counts as speech only within TRIM_BELOW_PEAK_DB of the render's loudest.
+    """
+    n = RATE // 100
+    x = np.frombuffer(pcm, dtype=np.int16)[: len(pcm) // 2 // n * n].astype(np.float64)
+    if not x.size:
         return pcm
-    a = int(bounds.start_ms * RATE / 1000) * 2
-    b = int(bounds.end_ms * RATE / 1000) * 2
-    return pcm[max(a, 0):min(b, len(pcm))]
+    rms = np.sqrt((x.reshape(-1, n) ** 2).mean(1))
+    if not rms.max():
+        return pcm
+    loud = np.flatnonzero(rms >= rms.max() * 10 ** (-TRIM_BELOW_PEAK_DB / 20))
+    return pcm[loud[0] * n * 2:(loud[-1] + 1) * n * 2]
 
 
 def compose_line(segments: list[bytes]) -> bytes:
