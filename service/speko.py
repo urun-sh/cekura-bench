@@ -264,6 +264,15 @@ def default_persona_seen(texts: list[str]) -> bool:
     return any(tell in t.lower().replace("’", "'") for t in texts for tell in DEFAULT_PERSONA_TELLS)
 
 
+DONE_TELLS = ("all set", "i've added", "i've booked", "i've moved", "i've cancelled", "i've canceled", "is booked",
+              "has been added", "has been moved", "has been cancelled", "has been canceled", "you're booked")
+
+
+def claims_done(texts: list[str]) -> bool:
+    """The agent tells the caller an action is complete."""
+    return any(tell in t.lower().replace("’", "'") for t in texts for tell in DONE_TELLS)
+
+
 # ── one socket ───────────────────────────────────────────────────────────────
 
 @dataclass
@@ -588,6 +597,7 @@ async def run_call(url: str, api_key: str, audio: dict[str, bytes], script: tupl
         score_turn(turn, sock, sock.now())
         turns.append(turn)
     duration = sock.now()
+    server_closed = sock.closed.is_set()  # the socket closed under us, before our own close
     await sock.close()
     result.update(
         outcome="completed" if completed and len(turns) == len(script) else "cut_short",
@@ -600,7 +610,7 @@ async def run_call(url: str, api_key: str, audio: dict[str, bytes], script: tupl
         socket=socket_summary(sock),
         events=sock.events,
         sent=sock.sent,
-        unexpected_close=sock.close_info is not None and sock.close_info["t"] < duration - 0.5,
+        unexpected_close=server_closed,
     )
     return result
 
@@ -759,6 +769,8 @@ def aggregate(results: list[dict[str, Any]]) -> dict[str, Any]:
         "no_reply_turns": sum(1 for t in turns if not t["replied"]),
         "tool_success_pct": _pct(sum(1 for t in tool_turns if t["tool_ok"]), len(tool_turns)),
         "tool_turns": len(tool_turns),
+        # the agent says the action is done ("All set") on a turn that needed a tool it never called
+        "tool_turns_claimed_without_call": sum(1 for t in tool_turns if not t["tools_called"] and claims_done(t.get("agent_text", []))),
         # the instructions say Thursday, October 15, 2026: does the agent live on that date?
         "calls_date_honored": sum(1 for c in calls if _date_answer(c) is True),
         "calls_date_wrong": sum(1 for c in calls if _date_answer(c) is False),
@@ -772,7 +784,11 @@ def aggregate(results: list[dict[str, Any]]) -> dict[str, Any]:
         "dropped_audio_errors": sum(1 for e in errors if e["class"] == "dropped_audio"),
         "response_create_errors": sum(1 for e in errors if e["class"] == "response_create"),
         "other_errors": sum(1 for e in errors if e["class"] == "other"),
-        "unexpected_closes": sum(1 for c in calls if c.get("unexpected_close")),
+        # a call the server closed before its script ended (also catches runs saved before unexpected_close was fixed)
+        "unexpected_closes": sum(1 for c in calls if c.get("unexpected_close")
+                                 or (c.get("outcome") == "cut_short" and (c.get("socket") or {}).get("close"))),
+        "close_codes": sorted({(c.get("socket") or {}).get("close", {}).get("code") for c in calls
+                               if c.get("outcome") == "cut_short" and (c.get("socket") or {}).get("close")}),
         "keepalive_updates": sum(s.get("keepalive_updates", 0) for r in results for s in _sockets(r)),
         "idle_runs": len(idles),
         "idle_config_applied": sum(1 for r in idles if r.get("config_applied")),
